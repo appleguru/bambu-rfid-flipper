@@ -8,7 +8,8 @@ writer = (root / "src/magic/magic_writer.cpp").read_text()
 dictionary = (root / "src/bambu_dictionary.cpp").read_text()
 reader = (root / "src/bambu_reader.cpp").read_text()
 
-assert "Screen : uint8_t { MainMenu, Advanced" in ui_h
+ui_h_flat = " ".join(ui_h.split())
+assert "Screen : uint8_t { MainMenu, Advanced," in ui_h_flat
 assert "Wipe Bambu magic tag" in ui
 assert "draw_wrapped_text_scrolled" in ui
 assert "write_offset_" in ui and "write_scroll_max_" in ui
@@ -40,4 +41,25 @@ assert "notification_message(notification_, &BrTagLedSequence)" in ui
 assert "notification_message_block(notification_" not in ui
 assert "info.color_rgba[0]" in ui and "info.color_rgba[1]" in ui and "info.color_rgba[2]" in ui
 assert "screen() == Screen::Browse" in ui and "screen() == Screen::Detail" in ui
-print("Bambu UI/wipe/LED/batched-dictionary structure OK")
+
+# Unlocked CUID test mode: off at every launch (constructor default, no storage),
+# turning it on goes through a Hold OK warning, and the writer gets it through
+# its context.
+assert "UnlockedCuidWarning" in ui_h_flat
+assert "allow_unlocked_cuid_(false)," in ui
+assert "allow_unlocked_cuid_ = true;" in ui
+on_path = ui.split("case Screen::UnlockedCuidWarning:\n", 1)[1].split("break;", 1)[0]
+assert "InputTypeLong" in on_path and "allow_unlocked_cuid_ = true;" in on_path
+assert ui.count("allow_unlocked_cuid_ = true;") == 1  # only behind the Hold OK warning
+assert "Gen2/CUID tags have no permanent lock" in ui
+assert "write_context_.allow_unlocked_cuid = allow_unlocked_cuid_;" in ui
+assert "Test mode: unlocked CUID allowed" in ui
+
+# The right tag is offered after any ok, non-blanked left write, and the pair
+# remembers when the left tag is an unlocked test-mode clone.
+done = ui.split("if(event == WriteDone) {", 1)[1].split("return true;", 1)[0]
+assert "write_result_.ok && !write_result_.blanked" in done
+assert "left_unlocked_ = write_result_.unlocked;" in done
+assert "Test mode: left tag is an unlocked CUID clone." in ui
+
+print("Bambu UI/wipe/LED/batched-dictionary /test-mode structure OK")

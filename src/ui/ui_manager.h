@@ -17,7 +17,17 @@ public:
     void run();
 
 private:
-    enum class Screen : uint8_t { MainMenu, Advanced, Scan, Browse, Detail, Write, Wipe, About };
+    enum class Screen : uint8_t {
+        MainMenu,
+        Advanced,
+        Scan,
+        Browse,
+        Detail,
+        Write,
+        Wipe,
+        About,
+        UnlockedCuidWarning,
+    };
     enum CustomEvent : uint32_t {
         ScanProgress = 1,
         ScanDone = 2,
@@ -43,6 +53,11 @@ private:
 
     uint8_t menu_index_;
     uint8_t advanced_index_;
+    // Advanced > Unlocked CUID test mode. Held in memory only, so every launch
+    // starts with it off.
+    bool allow_unlocked_cuid_;
+    uint16_t cuid_warning_offset_;
+    mutable uint16_t cuid_warning_scroll_max_;
     uint16_t browse_index_;
     // Folder shown in Browse, relative to BR_TAGS_DIR ("" is the root). saved_
     // always lists this folder.
@@ -79,6 +94,8 @@ private:
     // Set after a verified left write: Hold OK then writes right_source_.
     bool right_ready_;
     bool right_is_copy_;
+    // The left tag of the current pair is an unlocked test-mode CUID clone.
+    bool left_unlocked_;
     char right_source_[BR_PATH_MAX];
     char right_uid_hex_[BR_UID_SIZE * 2U + 1U];
 
@@ -141,6 +158,7 @@ private:
     void drawWrite(Canvas* canvas) const;
     void drawWipe(Canvas* canvas) const;
     void drawAbout(Canvas* canvas) const;
+    void drawUnlockedCuidWarning(Canvas* canvas) const;
 
     uint16_t detailCount() const;
     void detailLine(uint16_t index, char* out, size_t out_size) const;
