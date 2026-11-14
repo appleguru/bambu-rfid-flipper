@@ -21,12 +21,21 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.sdk-channel }})
+    name: Build (${{ matrix.artifact }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        sdk-channel: [release, dev]
+        include:
+          - artifact: release
+            sdk-channel: release
+            sdk-index-url: https://update.flipperzero.one/firmware/directory.json
+          - artifact: dev
+            sdk-channel: dev
+            sdk-index-url: https://update.flipperzero.one/firmware/directory.json
+          - artifact: unleashed
+            sdk-channel: release
+            sdk-index-url: https://up.unleashedflip.com/directory.json
 
     steps:
       - name: Checkout repository
@@ -96,12 +105,13 @@ jobs:
         with:
           app-dir: .
           sdk-channel: ${{ matrix.sdk-channel }}
+          sdk-index-url: ${{ matrix.sdk-index-url }}
           task: build
 
       - name: Upload FAP artifact
         uses: actions/upload-artifact@v7
         with:
-          name: bambu-rfid-${{ matrix.sdk-channel }}
+          name: bambu-rfid-${{ matrix.artifact }}
           path: ${{ steps.build-app.outputs.fap-artifacts }}
           if-no-files-found: error
           retention-days: 14

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 namespace {
 struct BrViewModel {
@@ -65,6 +66,31 @@ void draw_menu_row(Canvas* canvas, uint8_t row, const char* text, bool selected)
     }
     canvas_draw_str(canvas, 6, y, text);
     if(selected) canvas_set_color(canvas, ColorBlack);
+}
+
+// Browse row: category folders get a small folder glyph before the name.
+void draw_browse_row(Canvas* canvas, uint8_t row, const BrSavedEntry& entry, bool selected) {
+    const uint8_t y = MenuFirstBaseline + row * 11;
+    if(selected) {
+        canvas_draw_box(canvas, 2, y - 8, 124, 10);
+        canvas_set_color(canvas, ColorWhite);
+    }
+    uint8_t x = 6;
+    if(entry.is_folder) {
+        canvas_draw_line(canvas, 5, y - 7, 8, y - 7);
+        canvas_draw_frame(canvas, 5, y - 6, 9, 6);
+        x = 17;
+    }
+    canvas_draw_str(canvas, x, y, entry.display_name);
+    if(selected) canvas_set_color(canvas, ColorBlack);
+}
+
+bool tray_uid_is_set(const char* tray_uid_hex) {
+    if(!tray_uid_hex || !tray_uid_hex[0]) return false;
+    for(const char* c = tray_uid_hex; *c; ++c) {
+        if(*c != '0') return true;
+    }
+    return false;
 }
 
 void draw_scrollbar(Canvas* canvas, uint16_t index, uint16_t total, uint8_t y, uint8_t height) {
@@ -214,6 +240,9 @@ BrUiManager::BrUiManager(BrApp& app) :
     menu_index_(0),
     advanced_index_(0),
     browse_index_(0),
+    browse_dir_{},
+    browse_depth_(0),
+    browse_parent_index_{},
     detail_offset_(0),
     about_offset_(0),
     write_offset_(0),
@@ -224,6 +253,7 @@ BrUiManager::BrUiManager(BrApp& app) :
     saved_count_(0),
     current_info_{},
     current_source_{},
+    current_from_browse_(false),
     scan_thread_(nullptr),
     scan_cancel_(false),
     scan_context_{},
@@ -235,6 +265,13 @@ BrUiManager::BrUiManager(BrApp& app) :
     write_result_{},
     write_running_(false),
     write_confirmed_(false),
+    write_side_(WriteSide::Left),
+    write_source_{},
+    write_uid_hex_{},
+    right_ready_(false),
+    right_is_copy_(false),
+    right_source_{},
+    right_uid_hex_{},
     wipe_thread_(nullptr),
     wipe_cancel_(false),
     wipe_context_{},
@@ -245,7 +282,8 @@ BrUiManager::BrUiManager(BrApp& app) :
     dictionary_pending_uids_{},
     dictionary_pending_count_(0),
     dictionary_seen_uids_{},
-    dictionary_seen_count_(0) {
+    dictionary_seen_count_(0),
+    dictionary_seen_next_(0) {
 }
 
 BrUiManager::~BrUiManager() {
@@ -334,6 +372,10 @@ void BrUiManager::enterScreen(Screen next) {
     if(next == Screen::Scan) {
         startScan();
     } else if(next == Screen::Browse) {
+        // Browse always opens at the root, on the row last used there.
+        if(browse_depth_ > 0) browse_index_ = browse_parent_index_[0];
+        browse_dir_[0] = '\0';
+        browse_depth_ = 0;
         reloadSaved();
     } else if(next == Screen::Detail) {
         detail_offset_ = 0;
@@ -343,6 +385,11 @@ void BrUiManager::enterScreen(Screen next) {
         write_confirmed_ = false;
         write_offset_ = 0;
         write_scroll_max_ = 0;
+        write_side_ = WriteSide::Left;
+        snprintf(write_source_, sizeof(write_source_), "%s", current_source_);
+        snprintf(write_uid_hex_, sizeof(write_uid_hex_), "%s", current_info_.uid_hex);
+        right_ready_ = false;
+        right_is_copy_ = false;
     } else if(next == Screen::Wipe) {
         stopWipe();
         memset(&wipe_result_, 0, sizeof(wipe_result_));
@@ -401,6 +448,7 @@ void BrUiManager::finishScan() {
     scan_running_ = false;
     if(scan_result_.ok) {
         current_info_ = scan_result_.info;
+        current_from_browse_ = false;
         snprintf(
             current_source_,
             sizeof(current_source_),
@@ -419,7 +467,7 @@ void BrUiManager::startWrite() {
     write_scroll_max_ = 0;
 
     char full_path[BR_PATH_MAX];
-    if(!br_saved_path(current_source_, full_path, sizeof(full_path))) {
+    if(!br_saved_path(write_source_, full_path, sizeof(full_path))) {
         snprintf(write_result_.message, sizeof(write_result_.message), "Saved dump path is invalid");
         return;
     }
@@ -440,6 +488,47 @@ void BrUiManager::startWrite() {
     }
     write_running_ = true;
     furi_thread_start(write_thread_);
+}
+
+// Called after a verified left write. A different dump in the same folder with
+// the same block 9 (tray UID) is the spool's factory partner; without one the
+// right tag repeats the left dump.
+void BrUiManager::prepareRightWrite() {
+    right_ready_ = false;
+    right_is_copy_ = true;
+    snprintf(right_source_, sizeof(right_source_), "%s", write_source_);
+    snprintf(right_uid_hex_, sizeof(right_uid_hex_), "%s", write_uid_hex_);
+
+    const char* tray = current_info_.tray_uid_hex;
+    if(tray_uid_is_set(tray)) {
+        // A fresh scan is saved at the tags root, which Browse may not be showing.
+        if(!current_from_browse_) {
+            browse_dir_[0] = '\0';
+            browse_depth_ = 0;
+            reloadSaved();
+        }
+        for(uint16_t i = 0; i < saved_count_; ++i) {
+            const BrSavedEntry& entry = saved_[i];
+            if(entry.is_folder || !entry.info.valid) continue;
+            if(strcmp(entry.filename, write_source_) == 0) continue;
+            if(strcasecmp(entry.info.uid_hex, write_uid_hex_) == 0) continue;
+            if(strcasecmp(entry.info.tray_uid_hex, tray) != 0) continue;
+            snprintf(right_source_, sizeof(right_source_), "%s", entry.filename);
+            snprintf(right_uid_hex_, sizeof(right_uid_hex_), "%s", entry.info.uid_hex);
+            right_is_copy_ = false;
+            break;
+        }
+    }
+    right_ready_ = true;
+}
+
+void BrUiManager::startRightWrite() {
+    if(!right_ready_ || write_running_) return;
+    write_side_ = WriteSide::Right;
+    right_ready_ = false;
+    snprintf(write_source_, sizeof(write_source_), "%s", right_source_);
+    snprintf(write_uid_hex_, sizeof(write_uid_hex_), "%s", right_uid_hex_);
+    startWrite();
 }
 
 void BrUiManager::stopWrite() {
@@ -503,7 +592,7 @@ void BrUiManager::finishWipe() {
 }
 
 void BrUiManager::reloadSaved() {
-    saved_count_ = br_saved_scan(app_.storage, saved_, BR_MAX_SAVED);
+    saved_count_ = br_saved_scan(app_.storage, browse_dir_, saved_, BR_MAX_SAVED);
     if(saved_count_ == 0) browse_index_ = 0;
     else if(browse_index_ >= saved_count_) browse_index_ = saved_count_ - 1;
 
@@ -563,9 +652,12 @@ void BrUiManager::startPendingDictionarySync() {
         return;
     }
 
-    for(size_t i = 0; i < job->uid_count && dictionary_seen_count_ < BR_MAX_SAVED; ++i) {
-        memcpy(dictionary_seen_uids_[dictionary_seen_count_], job->uids[i], BR_UID_SIZE);
-        ++dictionary_seen_count_;
+    // Nested browsing can show more than BR_MAX_SAVED tags in one session, so
+    // the seen list overwrites its oldest UIDs once full.
+    for(size_t i = 0; i < job->uid_count; ++i) {
+        memcpy(dictionary_seen_uids_[dictionary_seen_next_], job->uids[i], BR_UID_SIZE);
+        dictionary_seen_next_ = (dictionary_seen_next_ + 1U) % BR_MAX_SAVED;
+        if(dictionary_seen_count_ < BR_MAX_SAVED) ++dictionary_seen_count_;
     }
     furi_thread_start(dictionary_thread_);
 }
@@ -600,6 +692,7 @@ void BrUiManager::stopDictionarySync() {
     }
     dictionary_pending_count_ = 0;
     dictionary_seen_count_ = 0;
+    dictionary_seen_next_ = 0;
 }
 
 void BrUiManager::setTagLed(const BrTagInfo& info) {
@@ -631,10 +724,35 @@ void BrUiManager::updateTagLed() {
 }
 
 bool BrUiManager::openSaved(uint16_t index) {
-    if(index >= saved_count_) return false;
+    if(index >= saved_count_ || saved_[index].is_folder) return false;
     current_info_ = saved_[index].info;
+    current_from_browse_ = true;
     snprintf(current_source_, sizeof(current_source_), "%s", saved_[index].filename);
     return push(Screen::Detail);
+}
+
+bool BrUiManager::openBrowseFolder(uint16_t index) {
+    if(index >= saved_count_ || !saved_[index].is_folder || browse_depth_ >= BrowseDepthMax)
+        return false;
+    if(strlen(saved_[index].filename) >= sizeof(browse_dir_)) return false;
+
+    browse_parent_index_[browse_depth_++] = index;
+    snprintf(browse_dir_, sizeof(browse_dir_), "%s", saved_[index].filename);
+    browse_index_ = 0;
+    reloadSaved();
+    updateTagLed();
+    return true;
+}
+
+bool BrUiManager::leaveBrowseFolder() {
+    if(browse_depth_ == 0) return false;
+    char* slash = strrchr(browse_dir_, '/');
+    if(slash) *slash = '\0';
+    else browse_dir_[0] = '\0';
+    browse_index_ = browse_parent_index_[--browse_depth_];
+    reloadSaved();
+    updateTagLed();
+    return true;
 }
 
 void BrUiManager::drawHeader(Canvas* canvas, const char* title) const {
@@ -709,10 +827,16 @@ void BrUiManager::drawScan(Canvas* canvas) const {
 }
 
 void BrUiManager::drawBrowse(Canvas* canvas) const {
-    drawHeader(canvas, "Saved Bambu tags");
+    const char* folder = strrchr(browse_dir_, '/');
+    folder = folder ? folder + 1 : browse_dir_;
+    drawHeader(canvas, folder[0] ? folder : "Saved Bambu tags");
     if(saved_count_ == 0) {
-        canvas_draw_str(canvas, 8, 32, "No saved scans yet.");
-        canvas_draw_str(canvas, 8, 45, "Scan a spool tag first.");
+        if(browse_depth_ > 0) {
+            canvas_draw_str(canvas, 8, 32, "No tags in this folder.");
+        } else {
+            canvas_draw_str(canvas, 8, 32, "No saved scans yet.");
+            canvas_draw_str(canvas, 8, 45, "Scan a spool tag first.");
+        }
         return;
     }
 
@@ -721,7 +845,7 @@ void BrUiManager::drawBrowse(Canvas* canvas) const {
     if(first + VisibleRows > saved_count_)
         first = saved_count_ > VisibleRows ? saved_count_ - VisibleRows : 0;
     for(uint8_t row = 0; row < VisibleRows && first + row < saved_count_; ++row) {
-        draw_menu_row(canvas, row, saved_[first + row].display_name, first + row == browse_index_);
+        draw_browse_row(canvas, row, saved_[first + row], first + row == browse_index_);
     }
     draw_scrollbar(canvas, browse_index_, saved_count_, 17, 43);
 }
@@ -801,31 +925,47 @@ void BrUiManager::drawDetail(Canvas* canvas) const {
 }
 
 void BrUiManager::drawWrite(Canvas* canvas) const {
-    drawHeader(canvas, "Write magic tag");
+    const bool right = write_side_ == WriteSide::Right;
+    drawHeader(canvas, right ? "Write right tag" : "Write left tag");
+    const char* side = right ? "Right tag" : "Left tag";
 
-    char text[320];
+    char text[384];
     bool show_button = false;
     if(!write_confirmed_) {
         snprintf(
             text,
             sizeof(text),
-            "Write %s to a blank magic MIFARE 1K tag. Locking requires live UID/SAK/ATQA, the full dump, and all 16 bytes of block 0 to match. Hold OK to begin.",
-            current_info_.uid_hex);
+            "%s: write %s to a blank magic MIFARE 1K tag. Locking requires live UID/SAK/ATQA, the full dump, and all 16 bytes of block 0 to match. Hold OK to begin.",
+            side,
+            write_uid_hex_);
         show_button = true;
-    } else if(write_result_.family_name[0]) {
+    } else if(right_ready_ && !write_running_) {
+        // The prompt comes first so it is visible without scrolling.
         snprintf(
             text,
             sizeof(text),
-            "%s\n%s",
+            "%s\nSwap in a blank tag first.\n%s %s: %s",
+            right_is_copy_ ?
+                "No factory pair found. Right tag will be an identical copy of the left. Hold OK / Back to finish" :
+                "Write right tag? Hold OK / Back to finish",
+            side,
             write_result_.family_name,
-            write_result_.message[0] ? write_result_.message : "Working...");
-        show_button = !write_running_;
+            write_result_.message);
+        show_button = true;
     } else {
         snprintf(
             text,
             sizeof(text),
-            "%s",
-            write_result_.message[0] ? write_result_.message : "Starting writer...");
+            "%s %s\n%s",
+            side,
+            write_uid_hex_,
+            write_result_.message[0] ? write_result_.message :
+            write_running_           ? "Starting writer..." :
+                                       "Write stopped");
+        if(write_result_.family_name[0]) {
+            const size_t used = strlen(text);
+            snprintf(text + used, sizeof(text) - used, "\nFamily: %s", write_result_.family_name);
+        }
         show_button = !write_running_;
     }
 
@@ -842,7 +982,8 @@ void BrUiManager::drawWrite(Canvas* canvas) const {
     write_scroll_max_ = total_lines > visible_lines ? total_lines - visible_lines : 0;
     draw_scrollbar(canvas, write_offset_, write_scroll_max_ + 1U, 14, show_button ? 31 : 43);
 
-    if(show_button) elements_button_center(canvas, write_confirmed_ ? "Back" : "Hold OK");
+    if(show_button)
+        elements_button_center(canvas, (!write_confirmed_ || right_ready_) ? "Hold OK" : "Back");
 }
 
 void BrUiManager::drawWipe(Canvas* canvas) const {
@@ -964,7 +1105,8 @@ bool BrUiManager::input(InputEvent* event) {
             ++browse_index_;
             updateTagLed();
         } else if(saved_count_ && event->key == InputKeyOk && event->type == InputTypeShort) {
-            openSaved(browse_index_);
+            if(saved_[browse_index_].is_folder) openBrowseFolder(browse_index_);
+            else openSaved(browse_index_);
         }
         break;
     case Screen::Detail:
@@ -977,7 +1119,10 @@ bool BrUiManager::input(InputEvent* event) {
         else if(event->key == InputKeyDown && write_offset_ < write_scroll_max_) ++write_offset_;
         else if(!write_confirmed_ && event->key == InputKeyOk && event->type == InputTypeLong) {
             startWrite();
-        } else if(write_confirmed_ && !write_running_ && event->key == InputKeyOk &&
+        } else if(right_ready_ && !write_running_ && event->key == InputKeyOk &&
+                  event->type == InputTypeLong) {
+            startRightWrite();
+        } else if(write_confirmed_ && !write_running_ && !right_ready_ && event->key == InputKeyOk &&
                   event->type == InputTypeShort) {
             pop();
         }
@@ -1025,6 +1170,9 @@ bool BrUiManager::custom(uint32_t event) {
     }
     if(event == WriteDone) {
         finishWrite();
+        // ok without blanked means the tag verified as a locked Bambu clone.
+        if(write_side_ == WriteSide::Left && write_result_.ok && !write_result_.blanked)
+            prepareRightWrite();
         write_offset_ = 0;
         refresh();
         return true;
@@ -1050,6 +1198,7 @@ bool BrUiManager::custom(uint32_t event) {
 bool BrUiManager::back() {
     if(screen() == Screen::Write && write_running_) return true;
     if(screen() == Screen::Wipe && wipe_running_) return true;
+    if(screen() == Screen::Browse && leaveBrowseFolder()) return true;
     return pop();
 }
 

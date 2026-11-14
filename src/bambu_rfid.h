@@ -9,7 +9,7 @@
 
 #define BR_APP_ID "bambu_rfid"
 #define BR_APP_NAME "Bambu RFID"
-#define BR_APP_VERSION "0.3.0"
+#define BR_APP_VERSION "0.4.0"
 
 #define BR_DATA_DIR EXT_PATH("apps_data/bambu_rfid")
 #define BR_TAGS_DIR BR_DATA_DIR "/tags"
@@ -67,7 +67,10 @@ struct BrTagInfo {
     char block17_hex[5];
 };
 
+// A Browse row. Tag rows hold the dump path relative to BR_TAGS_DIR; category
+// rows (is_folder) hold the folder path relative to BR_TAGS_DIR.
 struct BrSavedEntry {
+    bool is_folder;
     char filename[BR_PATH_MAX];
     char display_name[BR_NAME_MAX];
     BrTagInfo info;
