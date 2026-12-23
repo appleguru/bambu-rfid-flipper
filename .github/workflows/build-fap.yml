@@ -14,13 +14,52 @@ permissions:
 
 concurrency:
   group: fap-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  FALLBACK_VERSION: "0.1.0"
+  # Never cancel a run that may be publishing a release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref_type != 'tag' }}
 
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.version.outputs.base }}
+      display: ${{ steps.version.outputs.display }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # A release is a pushed vX.Y.Z tag, or a push to master whose fap_version
+      # has no tag yet. Every other build is labelled <version>-<short sha>.
+      - name: Resolve build version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          semver_regex='^[0-9]+\.[0-9]+\.[0-9]+$'
+          base="$(sed -nE 's/^ *fap_version="([^"]*)".*/\1/p' application.fam)"
+          header="$(sed -nE 's/^#define BR_APP_VERSION "([^"]*)".*/\1/p' src/bambu_rfid.h)"
+          [[ "${base}" =~ ${semver_regex} ]] || { echo "::error::fap_version must be X.Y.Z, got '${base}'"; exit 1; }
+          [[ "${base}" == "${header}" ]] || { echo "::error::application.fam has ${base} but src/bambu_rfid.h has ${header}"; exit 1; }
+          release=false
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            [[ "${GITHUB_REF_NAME}" == "v${base}" ]] || { echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${base}"; exit 1; }
+            release=true
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/master" ]] &&
+            ! git rev-parse -q --verify "refs/tags/v${base}" >/dev/null; then
+            release=true
+          fi
+          display="${base}"
+          [[ "${release}" == true ]] || display="${base}-$(git rev-parse --short=7 HEAD)"
+          if [[ "${release}" == true ]]; then
+            bash .github/release-notes.sh "${base}" >/dev/null
+          fi
+          printf '%s\n' "base=${base}" "display=${display}" "release=${release}" | tee -a "${GITHUB_OUTPUT}"
+
   build:
+    needs: version
     name: Build (${{ matrix.artifact }})
     runs-on: ubuntu-latest
     strategy:
@@ -40,41 +79,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Resolve build version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          short_sha="$(git rev-parse --short=7 HEAD)"
-          semver_regex='^v[0-9]+\.[0-9]+\.[0-9]+$'
-          event_tag=""
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
-            event_tag="${GITHUB_REF_NAME}"
-            [[ "${event_tag}" =~ ${semver_regex} ]] || { echo "::error::Tag must be vX.Y.Z"; exit 1; }
-          fi
-          exact_tag="${event_tag}"
-          if [[ -z "${exact_tag}" ]]; then
-            exact_tag="$(git tag --points-at HEAD | grep -E "${semver_regex}" | sort -V | tail -n 1 || true)"
-          fi
-          if [[ -n "${exact_tag}" ]]; then
-            base_version="${exact_tag#v}"
-            display_version="${base_version}"
-          else
-            previous_tag="$(git tag --merged HEAD | grep -E "${semver_regex}" | sort -V | tail -n 1 || true)"
-            base_version="${previous_tag#v}"
-            [[ -n "${base_version}" ]] || base_version="${FALLBACK_VERSION}"
-            display_version="${base_version}-${short_sha}"
-          fi
-          echo "base=${base_version}" >> "${GITHUB_OUTPUT}"
-          echo "display=${display_version}" >> "${GITHUB_OUTPUT}"
 
       - name: Inject build version
         env:
-          BASE_VERSION: ${{ steps.version.outputs.base }}
-          DISPLAY_VERSION: ${{ steps.version.outputs.display }}
+          BASE_VERSION: ${{ needs.version.outputs.base }}
+          DISPLAY_VERSION: ${{ needs.version.outputs.display }}
         run: |
           python3 - <<'PY'
           import os, re
@@ -117,24 +126,36 @@ jobs:
           retention-days: 14
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    name: Publish release
+    if: needs.version.outputs.release == 'true'
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Write release notes from changelog
+        env:
+          VERSION: ${{ needs.version.outputs.base }}
+        run: bash .github/release-notes.sh "${VERSION}" > "${RUNNER_TEMP}/release-notes.md"
+
       - name: Download release FAP
         uses: actions/download-artifact@v8
         with:
           name: bambu-rfid-release
           path: release-dist
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Bambu RFID ${{ github.ref_name }}"
-          tag_name: "${{ github.ref_name }}"
+          name: "Bambu RFID v${{ needs.version.outputs.base }}"
+          tag_name: "v${{ needs.version.outputs.base }}"
+          target_commitish: ${{ github.sha }}
           draft: false
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-notes.md
+          fail_on_unmatched_files: true
           files: release-dist/*.fap
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
