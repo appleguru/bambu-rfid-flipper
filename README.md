@@ -141,7 +141,9 @@ The parser follows the documented Bambu blocks:
 
 ### GitHub Actions
 
-Push the project to GitHub. The included workflow builds against both the Flipper release and dev SDK channels and uploads `.fap` artifacts. Tags matching `vX.Y.Z` publish the release-channel FAP as a GitHub release.
+Push the project to GitHub. The included workflow builds against both the Flipper release and dev SDK channels and uploads `.fap` artifacts.
+
+To publish a release, set the new version in `application.fam` (`fap_version`) and `src/bambu_rfid.h` (`BR_APP_VERSION`), add a matching section to `changelog.md`, and push to `master`. If that version has no `vX.Y.Z` tag yet, the workflow creates the tag and a GitHub release with the release-channel FAP, using the changelog section as the notes. Pushing a matching `vX.Y.Z` tag by hand also publishes it.
 
 ### Local uFBT
 
