@@ -44,7 +44,7 @@ The state machine follows these rules:
 5. If the UID changes, restore the Bambu UID/block 0 and repeat all three verification checks **before** any lock command.
 6. Try only the documented lock method for the detected family. Unknown-family irreversible opcodes are never sprayed at a tag.
 7. After the lock attempt, verify the Bambu data again and make three UID rewrite attempts. A lock is only reported successful when all attempts are blocked while the live Bambu UID/SAK/ATQA, all 64 blocks, and the exact 16-byte block 0 remain correct.
-8. If no supported lock can be verified, the app attempts to leave the canonical empty magic MIFARE Classic 1K image and warns that the mutable tag cannot be locked and the AMS will "brick" it if used as a Bambu clone. The one exception is a Gen2/CUID tag written while **Advanced → Unlocked CUID** is on (see below).
+8. If no supported lock can be verified, the app attempts to leave the canonical empty magic MIFARE Classic 1K image and warns that the mutable tag cannot be locked and the AMS will "brick" it if used as a Bambu clone. The one exception is Gen2/CUID, which keeps its clone while **Advanced → Unlocked CUID** is on, the default (see below).
 
 Back/exit is ignored while the destructive writer sequence is active so the app cannot be interrupted while a post-write temporary probe UID is on the tag. The initial blank-target preflight never uses a temporary UID.
 
@@ -52,11 +52,11 @@ Back/exit is ignored while the destructive writer sequence is active so the app 
 
 The **Advanced → Wipe Bambu magic tag** operation is deliberately destructive. It first reads the live 4-byte UID and derives both Bambu key sets from that UID. It then requires a complete 64-block read with those keys before touching the card. For supported magic families, the canonical blank manufacturer block is established before the remaining sectors are erased where the family permits that ordering. Every data block becomes zero and every sector trailer becomes `FF FF FF FF FF FF FF 07 80 69 FF FF FF FF FF FF`. The final manufacturer block is `00 01 02 03 00 08 04 00 00 00 00 00 00 00 00 00`. Success is reported only after all 64 blocks are re-read using default `FFFFFFFFFFFF` keys. MF4 remains intentionally refused because its hidden configuration aliases normal trailer bytes.
 
-### Unlocked CUID test mode
+### Unlocked CUID tags
 
-**Advanced → Unlocked CUID** is off when the app starts and is not saved, so it returns to off on every launch. Turning it on opens a warning that Gen2/CUID tags have no permanent lock, that the clone's UID stays rewritable, and that the AMS may reject or damage the tag; hold **OK** to accept it. Selecting the item again turns it off without a prompt. While it is on, the write screen shows "Test mode: unlocked CUID allowed".
+Gen2/CUID tags have no permanent lock, but unlocked Gen2/CUID clones have been tested and work in the AMS, so the app keeps them by default. **Advanced → Unlocked CUID** controls this. It is on when the app starts; select it to turn it off or back on. The choice is not saved, so it returns to on at every launch.
 
-The setting changes one step. When the detected family is Gen2/CUID and the writer reaches the no-lock fallback, it re-runs the pre-lock checks with the dump's own keys: live UID/SAK/ATQA, all 64 blocks, and all 16 bytes of block 0. If they pass, the tag keeps the clone and the result reads "Unlocked CUID clone written (test mode). UID is still rewritable; not AMS-safe." The app then offers the right tag as it does after a verified lock. If any check fails, the tag is blanked as usual. Every other family, and Gen2/CUID with the setting off, is blanked exactly as before.
+The setting changes one step. When the detected family is Gen2/CUID and the writer reaches the no-lock fallback, it re-runs the pre-lock checks with the dump's own keys: live UID/SAK/ATQA, all 64 blocks, and all 16 bytes of block 0. If they pass, the tag keeps the clone and the result reads "Unlocked CUID clone written and verified. UID is still rewritable." The app then offers the right tag as it does after a verified lock. If any check fails, or the setting is off, the tag is blanked. Every other family that cannot be locked is still blanked.
 
 ### Supported magic behavior
 
@@ -67,7 +67,7 @@ The setting changes one step. When the detected family is Gen2/CUID and the writ
 | FUID / alternate Gen1 | `20(7)`, `23`, backdoor block writes | Auto-personalization is accepted only if UID rewriting is actually blocked afterward. Otherwise no undocumented seal is guessed. |
 | MF4 | Read-only comparison of backdoor vs authenticated sector-0 trailer view | **Rejected before writing.** MF4 aliases configuration into trailer bytes; exact Bambu trailers can change live SAK/ATQA before its magic path is permanently disabled. |
 | UFUID | Gen1A backdoor | Uses the documented UFUID seal configuration only after live UID + full dump + block 0 are exact. |
-| Gen2 / CUID | Direct block-0 write; Bambu ACLs are temporarily relaxed with original keys for probe/restore | No documented permanent lock is assumed; UID rewrite is tested rather than inferred. A mutable tag is blanked unless **Advanced → Unlocked CUID** is on and the clone re-verifies, in which case it is kept unlocked for testing. |
+| Gen2 / CUID | Direct block-0 write; Bambu ACLs are temporarily relaxed with original keys for probe/restore | No documented permanent lock is assumed; UID rewrite is tested rather than inferred. A mutable tag keeps its clone, unlocked, if it re-verifies. It is blanked if that check fails or **Advanced → Unlocked CUID** is off. |
 | Gen3 / APDU | Normal sectors plus Gen3 block-0 APDU | Uses the documented permanent `90 FD 11 11 00` freeze only after the three pre-lock checks. |
 | Gen4 / Ultimate | `CF <pwd> CD` backdoor writes | Fuses a MIFARE Classic configuration with direct block-0 write disabled and a random non-persisted backdoor password, then verifies that known/default UID rewrite paths fail. |
 
@@ -161,7 +161,7 @@ The resulting FAP can be copied to the NFC apps directory on the Flipper SD card
 4. Keep the tag steady while all 16 sectors are read.
 5. The five-file bundle is saved automatically under `/ext/apps_data/bambu_rfid/tags/<UID>/`.
 6. Choose **Browse scans** to inspect previously saved tags. Rows with a folder icon are categories: press **OK** to open one and **Back** to return to the parent folder. **Back** at the top level leaves Browse. The RGB LED follows the primary filament color of the highlighted tag, and the keys of the tags listed in the open folder are synchronized into Flipper's MIFARE Classic user dictionary.
-7. Open a saved tag, choose **Write**, and hold **OK** to program the left tag on a blank magic MIFARE Classic 1K tag. Keep the tag stationary until the app reports a verified result. After a verified lock, or an unlocked CUID clone in test mode, swap in a second blank tag and hold **OK** to write the right tag, or press **Back** to finish.
+7. Open a saved tag, choose **Write**, and hold **OK** to program the left tag on a blank magic MIFARE Classic 1K tag. Keep the tag stationary until the app reports a verified result. After a verified lock, or a verified unlocked CUID clone, swap in a second blank tag and hold **OK** to write the right tag, or press **Back** to finish.
 8. To erase a previously programmed Bambu magic tag, choose **Advanced → Wipe Bambu magic tag**, hold **OK**, and keep the tag stationary until all 64 canonical blank blocks verify with default keys.
 
 To inspect existing dumps, either copy a library-style UID folder under `/ext/apps_data/bambu_rfid/tags/`, or place a legacy Flipper `.nfc` / raw 1024-byte `.bin` file directly in that directory. Library dumps can also be grouped in category folders, for example:

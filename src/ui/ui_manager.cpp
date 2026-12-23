@@ -240,9 +240,7 @@ BrUiManager::BrUiManager(BrApp& app) :
     depth_(0),
     menu_index_(0),
     advanced_index_(0),
-    allow_unlocked_cuid_(false),
-    cuid_warning_offset_(0),
-    cuid_warning_scroll_max_(0),
+    allow_unlocked_cuid_(true),
     browse_index_(0),
     browse_dir_{},
     browse_depth_(0),
@@ -404,9 +402,6 @@ void BrUiManager::enterScreen(Screen next) {
         wipe_scroll_max_ = 0;
     } else if(next == Screen::About) {
         about_offset_ = 0;
-    } else if(next == Screen::UnlockedCuidWarning) {
-        cuid_warning_offset_ = 0;
-        cuid_warning_scroll_max_ = 0;
     }
 
     updateTagLed();
@@ -947,15 +942,13 @@ void BrUiManager::drawWrite(Canvas* canvas) const {
     drawHeader(canvas, right ? "Write right tag" : "Write left tag");
     const char* side = right ? "Right tag" : "Left tag";
 
-    char text[448];
+    char text[384];
     bool show_button = false;
     if(!write_confirmed_) {
-        // The test-mode notice comes first so it is visible without scrolling.
         snprintf(
             text,
             sizeof(text),
-            "%s%s: write %s to a blank magic MIFARE 1K tag. Locking requires live UID/SAK/ATQA, the full dump, and all 16 bytes of block 0 to match. Hold OK to begin.",
-            allow_unlocked_cuid_ ? "Test mode: unlocked CUID allowed\n" : "",
+            "%s: write %s to a blank magic MIFARE 1K tag. Locking requires live UID/SAK/ATQA, the full dump, and all 16 bytes of block 0 to match. Hold OK to begin.",
             side,
             write_uid_hex_);
         show_button = true;
@@ -968,7 +961,7 @@ void BrUiManager::drawWrite(Canvas* canvas) const {
             right_is_copy_ ?
                 "No factory pair found. Right tag will be an identical copy of the left. Hold OK / Back to finish" :
                 "Write right tag? Hold OK / Back to finish",
-            left_unlocked_ ? "Test mode: left tag is an unlocked CUID clone.\n" : "",
+            left_unlocked_ ? "Left tag is an unlocked CUID clone.\n" : "",
             side,
             write_result_.family_name,
             write_result_.message);
@@ -992,7 +985,7 @@ void BrUiManager::drawWrite(Canvas* canvas) const {
             snprintf(
                 text + used,
                 sizeof(text) - used,
-                "\nTest mode: left tag is an unlocked CUID clone.");
+                "\nLeft tag is an unlocked CUID clone.");
         }
         show_button = !write_running_;
     }
@@ -1058,26 +1051,6 @@ void BrUiManager::drawWipe(Canvas* canvas) const {
     if(show_button) elements_button_center(canvas, wipe_confirmed_ ? "Back" : "Hold OK");
 }
 
-void BrUiManager::drawUnlockedCuidWarning(Canvas* canvas) const {
-    drawHeader(canvas, "Unlocked CUID");
-
-    const char* text =
-        "Test mode. Gen2/CUID tags have no permanent lock. The clone's UID stays rewritable and the AMS may reject or damage it. Use for testing only. Hold OK to turn on.";
-    const uint8_t visible_lines = 3U;
-    const uint16_t total_lines = draw_wrapped_text_scrolled(
-        canvas,
-        4,
-        TextFirstBaseline,
-        ContentWidth,
-        TextLineHeight,
-        text,
-        cuid_warning_offset_,
-        visible_lines);
-    cuid_warning_scroll_max_ = total_lines > visible_lines ? total_lines - visible_lines : 0;
-    draw_scrollbar(canvas, cuid_warning_offset_, cuid_warning_scroll_max_ + 1U, 14, 31);
-    elements_button_center(canvas, "Hold OK");
-}
-
 void BrUiManager::drawAbout(Canvas* canvas) const {
     drawHeader(canvas, "About");
 
@@ -1107,7 +1080,6 @@ void BrUiManager::draw(Canvas* canvas) {
     case Screen::Write: drawWrite(canvas); break;
     case Screen::Wipe: drawWipe(canvas); break;
     case Screen::About: drawAbout(canvas); break;
-    case Screen::UnlockedCuidWarning: drawUnlockedCuidWarning(canvas); break;
     }
 }
 
@@ -1140,9 +1112,7 @@ bool BrUiManager::input(InputEvent* event) {
             if(advanced_index_ == 0) {
                 push(Screen::Wipe);
             } else if(advanced_index_ == AdvancedUnlockedCuidIndex) {
-                // Turning test mode on needs the Hold OK warning; turning it off does not.
-                if(allow_unlocked_cuid_) allow_unlocked_cuid_ = false;
-                else push(Screen::UnlockedCuidWarning);
+                allow_unlocked_cuid_ = !allow_unlocked_cuid_;
             }
         }
         break;
@@ -1192,15 +1162,6 @@ bool BrUiManager::input(InputEvent* event) {
             pop();
         }
         break;
-    case Screen::UnlockedCuidWarning:
-        if(event->key == InputKeyUp && cuid_warning_offset_ > 0) --cuid_warning_offset_;
-        else if(event->key == InputKeyDown && cuid_warning_offset_ < cuid_warning_scroll_max_)
-            ++cuid_warning_offset_;
-        else if(event->key == InputKeyOk && event->type == InputTypeLong) {
-            allow_unlocked_cuid_ = true;
-            pop();
-        }
-        break;
     case Screen::About:
         if(event->key == InputKeyUp && about_offset_ > 0) --about_offset_;
         else if(
@@ -1235,7 +1196,7 @@ bool BrUiManager::custom(uint32_t event) {
     if(event == WriteDone) {
         finishWrite();
         // ok without blanked means the tag verified as a Bambu clone: locked, or an
-        // unlocked Gen2/CUID clone when test mode is on.
+        // unlocked Gen2/CUID clone when Unlocked CUID is on.
         if(write_side_ == WriteSide::Left && write_result_.ok && !write_result_.blanked) {
             left_unlocked_ = write_result_.unlocked;
             prepareRightWrite();

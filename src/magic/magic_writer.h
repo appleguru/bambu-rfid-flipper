@@ -20,7 +20,7 @@ struct BrWriteResult {
     bool ok;
     bool locked;
     bool blanked;
-    // Test mode only: a verified Gen2/CUID clone left without a permanent lock.
+    // A verified Gen2/CUID clone left without a permanent lock.
     bool unlocked;
     BrMagicFamily family;
     char family_name[24];

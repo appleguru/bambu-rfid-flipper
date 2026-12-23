@@ -42,24 +42,19 @@ assert "notification_message_block(notification_" not in ui
 assert "info.color_rgba[0]" in ui and "info.color_rgba[1]" in ui and "info.color_rgba[2]" in ui
 assert "screen() == Screen::Browse" in ui and "screen() == Screen::Detail" in ui
 
-# Unlocked CUID test mode: off at every launch (constructor default, no storage),
-# turning it on goes through a Hold OK warning, and the writer gets it through
-# its context.
-assert "UnlockedCuidWarning" in ui_h_flat
-assert "allow_unlocked_cuid_(false)," in ui
-assert "allow_unlocked_cuid_ = true;" in ui
-on_path = ui.split("case Screen::UnlockedCuidWarning:\n", 1)[1].split("break;", 1)[0]
-assert "InputTypeLong" in on_path and "allow_unlocked_cuid_ = true;" in on_path
-assert ui.count("allow_unlocked_cuid_ = true;") == 1  # only behind the Hold OK warning
-assert "Gen2/CUID tags have no permanent lock" in ui
+# Unlocked CUID: on at every launch (constructor default, no storage), toggled
+# directly from Advanced, and passed to the writer through its context.
+assert "allow_unlocked_cuid_(true)," in ui
+assert "allow_unlocked_cuid_ = !allow_unlocked_cuid_;" in ui
 assert "write_context_.allow_unlocked_cuid = allow_unlocked_cuid_;" in ui
-assert "Test mode: unlocked CUID allowed" in ui
+assert "UnlockedCuidWarning" not in ui and "UnlockedCuidWarning" not in ui_h
+assert "test mode" not in (ui + ui_h + writer).lower()
 
 # The right tag is offered after any ok, non-blanked left write, and the pair
-# remembers when the left tag is an unlocked test-mode clone.
+# remembers when the left tag is an unlocked CUID clone.
 done = ui.split("if(event == WriteDone) {", 1)[1].split("return true;", 1)[0]
 assert "write_result_.ok && !write_result_.blanked" in done
 assert "left_unlocked_ = write_result_.unlocked;" in done
-assert "Test mode: left tag is an unlocked CUID clone." in ui
+assert "Left tag is an unlocked CUID clone." in ui
 
-print("Bambu UI/wipe/LED/batched-dictionary /test-mode structure OK")
+print("Bambu UI/wipe/LED/batched-dictionary/unlocked-CUID structure OK")
