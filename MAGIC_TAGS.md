@@ -37,7 +37,7 @@ This is specifically designed to prevent a write-once card from being sealed to 
 | MF4 | Gen1-like, but hidden configuration is mirrored into sector-trailer bytes; UID personalization disables magic commands | **Rejected before writing** when the overlay is detected. Exact Bambu trailers would alter hidden personality/SAK/ATQA, so blindly personalizing would be unsafe. |
 | FUID / alternate Gen1 | Write-once/sealable variants using alternate wakeup | Program source, then trust only a verified blocked UID rewrite. |
 | UFUID | Sealable USCUID variant; documented `E100` seal configuration | Restore/verify source, send the documented seal configuration, then perform three UID-change attempts. |
-| Gen2 / CUID | Standard authenticated DirectWrite to block 0 | No documented permanent lock assumed. Test UID mutability; if still mutable, restore source and then blank rather than leave a mutable Bambu clone. |
+| Gen2 / CUID | Standard authenticated DirectWrite to block 0 | No documented permanent lock assumed. Test UID mutability; if still mutable, restore source, re-run the pre-lock checks, and keep the clone unlocked if they pass. Blank it if they fail or **Advanced → Unlocked CUID** is off. |
 | Gen3 / APDU | `90 FB` changes UID independently of block 0; `90 FD 11 11 00` freezes UID changes | Use UID-only probes. Restore/verify source, send permanent freeze, then perform three more UID-change attempts. |
 | ZUID | USCUID variant whose Gen1 mode is documented as not disableable | No permanent lock claimed. |
 | GDM / GDCUID | USCUID configuration / magic-auth / CUID mechanisms | No permanent lock claimed from reversible configuration mechanisms. |
@@ -48,7 +48,7 @@ This is specifically designed to prevent a write-once card from being sealed to 
 
 A single failed command or RF timeout does not count as a lock. The app requires three separate blocked UID-change attempts, and the exact Bambu identity/dump must still verify between attempts.
 
-If a post-lock UID change succeeds, the app restores and re-verifies the selected Bambu image before taking any further action. If no verified permanent lock is available, it attempts to leave the fully verified canonical empty magic MIFARE Classic 1K image with UID `00 01 02 03` and default keys; the UI then warns that the mutable tag should not be placed in the AMS as a Bambu clone.
+If a post-lock UID change succeeds, the app restores and re-verifies the selected Bambu image before taking any further action. If no verified permanent lock is available, it attempts to leave the fully verified canonical empty magic MIFARE Classic 1K image with UID `00 01 02 03` and default keys; the UI then warns that the mutable tag should not be placed in the AMS as a Bambu clone. Gen2/CUID with **Advanced → Unlocked CUID** on (the default) is the only exception; see "Unlocked CUID tags" below.
 
 ## Research sources
 
@@ -72,3 +72,9 @@ The Advanced wipe operation uses the canonical empty magic MIFARE Classic 1K ima
 - every sector trailer: `FF FF FF FF FF FF FF 07 80 69 FF FF FF FF FF FF`
 
 The live UID is read first and the Bambu A/B keys are derived from it. A complete Bambu-key read is required before the wipe proceeds. The operation reports success only after all 64 blank blocks can be read back using the default `FFFFFFFFFFFF` keys.
+
+## Unlocked CUID tags
+
+**Advanced → Unlocked CUID** is on at every launch and is never saved. Selecting it toggles it. Unlocked Gen2/CUID clones have been tested and work in the AMS.
+
+It applies only when the detected family is Gen2/CUID and the writer has reached the no-lock fallback, after the probe and restore steps. At that point the writer calls `safe_to_lock` again: live UID/SAK/ATQA, all 64 blocks, and all 16 bytes of block 0 must match, read with the dump's own keys. On a match the result is `ok` with `unlocked` set and `blanked` clear, and the message says the UID is still rewritable. On a mismatch the normal blank fallback runs. Lock, seal, fuse and probe behavior, the blank-target rule, and every other family are unchanged.

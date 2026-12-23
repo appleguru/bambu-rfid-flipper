@@ -17,7 +17,16 @@ public:
     void run();
 
 private:
-    enum class Screen : uint8_t { MainMenu, Advanced, Scan, Browse, Detail, Write, Wipe, About };
+    enum class Screen : uint8_t {
+        MainMenu,
+        Advanced,
+        Scan,
+        Browse,
+        Detail,
+        Write,
+        Wipe,
+        About,
+    };
     enum CustomEvent : uint32_t {
         ScanProgress = 1,
         ScanDone = 2,
@@ -28,8 +37,11 @@ private:
         DictionaryDone = 7,
     };
 
+    enum class WriteSide : uint8_t { Left, Right };
+
     static constexpr uint8_t StackMax = 8;
     static constexpr uint8_t VisibleRows = 4;
+    static constexpr uint8_t BrowseDepthMax = 8;
 
     BrApp& app_;
     ViewDispatcher* dispatcher_;
@@ -40,7 +52,15 @@ private:
 
     uint8_t menu_index_;
     uint8_t advanced_index_;
+    // Advanced > Unlocked CUID. Held in memory only, so every launch starts with
+    // it on.
+    bool allow_unlocked_cuid_;
     uint16_t browse_index_;
+    // Folder shown in Browse, relative to BR_TAGS_DIR ("" is the root). saved_
+    // always lists this folder.
+    char browse_dir_[BR_PATH_MAX];
+    uint8_t browse_depth_;
+    uint16_t browse_parent_index_[BrowseDepthMax];
     uint16_t detail_offset_;
     uint16_t about_offset_;
     uint16_t write_offset_;
@@ -51,6 +71,7 @@ private:
     uint16_t saved_count_;
     BrTagInfo current_info_;
     char current_source_[BR_PATH_MAX];
+    bool current_from_browse_;
 
     FuriThread* scan_thread_;
     volatile bool scan_cancel_;
@@ -64,6 +85,16 @@ private:
     BrWriteResult write_result_;
     bool write_running_;
     bool write_confirmed_;
+    WriteSide write_side_;
+    char write_source_[BR_PATH_MAX];
+    char write_uid_hex_[BR_UID_SIZE * 2U + 1U];
+    // Set after a verified left write: Hold OK then writes right_source_.
+    bool right_ready_;
+    bool right_is_copy_;
+    // The left tag of the current pair is an unlocked CUID clone.
+    bool left_unlocked_;
+    char right_source_[BR_PATH_MAX];
+    char right_uid_hex_[BR_UID_SIZE * 2U + 1U];
 
     FuriThread* wipe_thread_;
     volatile bool wipe_cancel_;
@@ -77,6 +108,7 @@ private:
     size_t dictionary_pending_count_;
     uint8_t dictionary_seen_uids_[BR_MAX_SAVED][BR_UID_SIZE];
     size_t dictionary_seen_count_;
+    size_t dictionary_seen_next_;
 
     bool push(Screen screen);
     bool pop();
@@ -88,6 +120,8 @@ private:
     void stopScan();
     void finishScan();
     void startWrite();
+    void startRightWrite();
+    void prepareRightWrite();
     void stopWrite();
     void finishWrite();
     void startWipe();
@@ -95,6 +129,8 @@ private:
     void finishWipe();
     void reloadSaved();
     bool openSaved(uint16_t index);
+    bool openBrowseFolder(uint16_t index);
+    bool leaveBrowseFolder();
     void queueDictionaryUid(const uint8_t uid[BR_UID_SIZE]);
     void queueSavedUidsForDictionary();
     void startPendingDictionarySync();

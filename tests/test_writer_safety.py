@@ -107,6 +107,25 @@ def main():
     )[0]
     assert gen1_initial.index("detect_mf4_overlay") < gen1_initial.index("&source")
 
+    # Keeping an unlocked CUID clone is gated on the flag and the Gen2 family, sits
+    # after the restore-before-fallback step, re-runs safe_to_lock before
+    # reporting ok, and otherwise falls through to the unchanged blank path.
+    worker = writer.split("int32_t br_write_worker(void* context) {", 1)[1].split(
+        "int32_t br_wipe_worker", 1
+    )[0]
+    gate = "if(ctx->allow_unlocked_cuid && family == BrMagicFamily::Gen2) {"
+    assert worker.count(gate) == 1
+    assert "allow_unlocked_cuid" not in writer.replace(gate, "", 1)
+    assert worker.index("Lock not verified; restoring Bambu dump") < worker.index(gate)
+    assert worker.index(gate) < worker.index("if(blank_after_unlocked(nfc, family, source, ctx))")
+    keep_clone = worker.split(gate, 1)[1].split("if(blank_after_unlocked", 1)[0]
+    assert keep_clone.index("if(safe_to_lock(nfc, source))") < keep_clone.index("result->ok = true;")
+    assert "result->unlocked = true;" in keep_clone
+    assert "result->blanked = false;" in keep_clone
+    assert "lock_" not in keep_clone and "probe_" not in keep_clone
+    header = (Path(__file__).resolve().parents[1] / "src" / "magic" / "magic_writer.h").read_text()
+    assert "bool unlocked;" in header and "bool allow_unlocked_cuid;" in header
+
     # Lock verification intentionally requires three clean blocked attempts;
     # a single RF timeout is not accepted as evidence that the UID is locked.
     probe_attempts = 3

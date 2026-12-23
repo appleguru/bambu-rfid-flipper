@@ -1319,6 +1319,25 @@ int32_t br_write_worker(void* context) {
         }
     }
 
+    // Advanced > Unlocked CUID, on by default: Gen2/CUID has no permanent
+    // lock, so keep the restored clone only if it passes the same verification that
+    // gates every lock. Any mismatch, and every other family, takes the blank path.
+    if(ctx->allow_unlocked_cuid && family == BrMagicFamily::Gen2) {
+        report(ctx, "Re-verifying unlocked CUID clone...");
+        if(safe_to_lock(nfc, source)) {
+            result->ok = true;
+            result->blanked = false;
+            result->unlocked = true;
+            report(
+                ctx,
+                "Unlocked CUID clone written and verified. UID is still rewritable.");
+            nfc_free(nfc);
+            if(ctx->dispatcher) view_dispatcher_send_custom_event(ctx->dispatcher, ctx->done_event);
+            return 0;
+        }
+        report(ctx, "CUID verification failed; blanking instead...");
+    }
+
     // No documented permanent lock for ordinary Gen1A/Gen2/ZUID-style tags. The requested
     // fallback is to leave a valid, non-Bambu blank image rather than expose a mutable Bambu UID
     // that the AMS can attempt to use and potentially invalidate.

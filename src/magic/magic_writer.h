@@ -20,6 +20,8 @@ struct BrWriteResult {
     bool ok;
     bool locked;
     bool blanked;
+    // A verified Gen2/CUID clone left without a permanent lock.
+    bool unlocked;
     BrMagicFamily family;
     char family_name[24];
     char message[160];
@@ -41,6 +43,9 @@ struct BrWriteContext {
     uint32_t done_event;
     uint32_t progress_event;
     char source_path[BR_PATH_MAX];
+    // Advanced > Unlocked CUID. When set, a Gen2/CUID tag that reaches the
+    // no-lock fallback keeps its clone if it re-verifies, instead of being blanked.
+    bool allow_unlocked_cuid;
     BrWriteResult* result;
 };
 
